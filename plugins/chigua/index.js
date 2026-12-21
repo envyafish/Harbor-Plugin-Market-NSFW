@@ -604,9 +604,13 @@
         if (Number.isFinite(deadline) && Date.now() >= deadline) return;
         const index = next++;
         if (index >= queue.length) return;
-        let data = await loadImageData(queue[index], 7000);
+        let data = await loadImageData(queue[index], 8000);
         if (!data && !Number.isFinite(deadline)) {
-          data = await loadImageData(queue[index], 7000);
+          for (const delayMs of [250, 800, 1800]) {
+            await new Promise((resolve) => setTimeout(resolve, delayMs));
+            data = await loadImageData(queue[index], 8000);
+            if (data) break;
+          }
         }
         if (typeof onProgress === "function") onProgress();
       }
@@ -1113,7 +1117,7 @@
             if (ticket === state.ticket) publishLibrary("ready", "", result.rows);
           }, 120);
         };
-        void prefetchImages(pendingPosters, Infinity, 6, paint).then(() => {
+        void prefetchImages(pendingPosters, Infinity, 4, paint).then(() => {
           if (ticket !== state.ticket) return;
           activeImageTicket = 0;
           publishLibrary("ready", "", result.rows);
@@ -1190,7 +1194,7 @@
       const posterUrls = homeRows.flatMap((row) => row.rows.slice(0, 16).map((item) => item.poster));
       const pendingPosters = posterUrls.filter((url) => url && !imageCache.has(url));
       if (pendingPosters.length) {
-        void prefetchImages(pendingPosters, Infinity, 6, paintSoon).then(paintSoon);
+        void prefetchImages(pendingPosters, Infinity, 4, paintSoon).then(paintSoon);
       }
     } catch {
       // Keep the previous home rows when the upstream site fails.
