@@ -1073,6 +1073,7 @@
     const ticket = ++state.ticket;
     await ready;
     if (ticket !== state.ticket) return;
+    const deadline = Date.now() + 13000;
     publishLibrary("loading", "", []);
     const snapshot = {
       filter: state.filter,
@@ -1080,25 +1081,23 @@
       page: state.page,
     };
     try {
+      const pageBudget = Math.max(2000, Math.min(10000, deadline - Date.now() - 2500));
       const { base, result } = await withSource(
         (address, timeout) => fetchList(address, snapshot.filter, snapshot.query, snapshot.page, timeout),
         "",
-        14000,
+        pageBudget,
       );
       if (ticket !== state.ticket) return;
       if (state.source === "auto") autoBase = base;
       remember(result.rows, base);
       state.total = result.total;
       state.hasMore = result.hasMore;
-      publishLibrary("ready", "", result.rows);
       const pendingPosters = result.rows
         .map((row) => row.poster)
         .filter((url) => url && !imageCache.has(url));
-      if (pendingPosters.length) {
-        void prefetchImages(pendingPosters, Date.now() + 12000, 6).then(() => {
-          if (ticket === state.ticket) publishLibrary("ready", "", result.rows);
-        });
-      }
+      if (pendingPosters.length) await prefetchImages(pendingPosters, deadline - 200, 6);
+      if (ticket !== state.ticket) return;
+      publishLibrary("ready", "", result.rows);
     } catch (error) {
       if (ticket !== state.ticket) return;
       state.total = 0;
