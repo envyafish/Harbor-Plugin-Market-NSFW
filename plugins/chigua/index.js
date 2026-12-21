@@ -108,6 +108,8 @@
   let imageKeyPromise = null;
   let autoBase = "";
   let homeTicket = 0;
+  let activeImageTicket = 0;
+  let queuedPage = 0;
   let entryPromise = null;
   let entryExpires = 0;
   let entryBase = "";
@@ -1101,6 +1103,7 @@
         .map((row) => row.poster)
         .filter((url) => url && !imageCache.has(url));
       if (pendingPosters.length) {
+        activeImageTicket = ticket;
         let scheduled = false;
         const paint = () => {
           if (scheduled || ticket !== state.ticket) return;
@@ -1110,7 +1113,17 @@
             if (ticket === state.ticket) publishLibrary("ready", "", result.rows);
           }, 120);
         };
-        void prefetchImages(pendingPosters, Infinity, 6, paint).then(paint);
+        void prefetchImages(pendingPosters, Infinity, 6, paint).then(() => {
+          if (ticket !== state.ticket) return;
+          activeImageTicket = 0;
+          publishLibrary("ready", "", result.rows);
+          const nextPage = queuedPage;
+          queuedPage = 0;
+          if (nextPage > state.page) {
+            state.page = nextPage;
+            void load();
+          }
+        });
       }
     } catch (error) {
       if (ticket !== state.ticket) return;
@@ -1247,6 +1260,11 @@
     if (payload.reason === "page") {
       const page = Number(payload.page);
       if (Number.isSafeInteger(page) && page >= 1) {
+        if (page > state.page && activeImageTicket === state.ticket) {
+          queuedPage = page;
+          return;
+        }
+        queuedPage = 0;
         state.page = page;
         void load();
       }
@@ -1256,6 +1274,7 @@
     syncFilterState(payload);
     if (typeof payload.query === "string") state.query = queryText(payload.query);
     const page = Number(payload.page);
+    queuedPage = 0;
     state.page = Number.isSafeInteger(page) && page >= 1 ? page : 1;
     void load();
   });
@@ -1266,6 +1285,7 @@
     if (!SOURCE_IDS.has(next) || next === state.source) return;
     state.source = next;
     state.page = 1;
+    queuedPage = 0;
     autoBase = "";
     void harbor.call("storageSet", { value: { source: state.source } }).catch(() => {});
     void load();
