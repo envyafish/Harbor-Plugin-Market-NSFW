@@ -586,7 +586,7 @@
     return imageCache.get(url) || "";
   }
 
-  async function prefetchImages(urls, deadline, concurrency) {
+  async function prefetchImages(urls, deadline, concurrency, onProgress) {
     const queue = [];
     const seen = new Set();
     for (const url of urls) {
@@ -606,6 +606,7 @@
         if (!data && !Number.isFinite(deadline)) {
           data = await loadImageData(queue[index], 7000);
         }
+        if (typeof onProgress === "function") onProgress();
       }
     };
     const workers = [];
@@ -1095,12 +1096,22 @@
       remember(result.rows, base);
       state.total = result.total;
       state.hasMore = result.hasMore;
+      publishLibrary("ready", "", result.rows);
       const pendingPosters = result.rows
         .map((row) => row.poster)
         .filter((url) => url && !imageCache.has(url));
-      if (pendingPosters.length) await prefetchImages(pendingPosters, Infinity, 6);
-      if (ticket !== state.ticket) return;
-      publishLibrary("ready", "", result.rows);
+      if (pendingPosters.length) {
+        let scheduled = false;
+        const paint = () => {
+          if (scheduled || ticket !== state.ticket) return;
+          scheduled = true;
+          setTimeout(() => {
+            scheduled = false;
+            if (ticket === state.ticket) publishLibrary("ready", "", result.rows);
+          }, 120);
+        };
+        void prefetchImages(pendingPosters, Infinity, 6, paint).then(paint);
+      }
     } catch (error) {
       if (ticket !== state.ticket) return;
       state.total = 0;
@@ -1153,11 +1164,20 @@
           items: row.rows.slice(0, 16).map(card),
         })));
       };
+      let scheduled = false;
+      const paintSoon = () => {
+        if (scheduled || ticket !== homeTicket) return;
+        scheduled = true;
+        setTimeout(() => {
+          scheduled = false;
+          paint();
+        }, 120);
+      };
       paint();
       const posterUrls = homeRows.flatMap((row) => row.rows.slice(0, 16).map((item) => item.poster));
       const pendingPosters = posterUrls.filter((url) => url && !imageCache.has(url));
       if (pendingPosters.length) {
-        void prefetchImages(pendingPosters, Infinity, 6).then(paint);
+        void prefetchImages(pendingPosters, Infinity, 6, paintSoon).then(paintSoon);
       }
     } catch {
       // Keep the previous home rows when the upstream site fails.
