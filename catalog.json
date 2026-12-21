@@ -4,7 +4,7 @@
     {
       "id": "chigua",
       "name": "51吃瓜",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "author": "envyafish",
       "description": "浏览 51吃瓜网的最新内容、分类和视频；支持搜索、翻页、详情和图片显示，以及主站、永久地址和官方入口切换。内容来自第三方站点，仅限成年人浏览。",
       "path": "plugins/chigua"

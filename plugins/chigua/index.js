@@ -602,7 +602,10 @@
         if (Number.isFinite(deadline) && Date.now() >= deadline) return;
         const index = next++;
         if (index >= queue.length) return;
-        await loadImageData(queue[index], 7000);
+        let data = await loadImageData(queue[index], 7000);
+        if (!data && !Number.isFinite(deadline)) {
+          data = await loadImageData(queue[index], 7000);
+        }
       }
     };
     const workers = [];
@@ -1095,7 +1098,7 @@
       const pendingPosters = result.rows
         .map((row) => row.poster)
         .filter((url) => url && !imageCache.has(url));
-      if (pendingPosters.length) await prefetchImages(pendingPosters, deadline - 200, 6);
+      if (pendingPosters.length) await prefetchImages(pendingPosters, Infinity, 6);
       if (ticket !== state.ticket) return;
       publishLibrary("ready", "", result.rows);
     } catch (error) {
@@ -1154,7 +1157,7 @@
       const posterUrls = homeRows.flatMap((row) => row.rows.slice(0, 16).map((item) => item.poster));
       const pendingPosters = posterUrls.filter((url) => url && !imageCache.has(url));
       if (pendingPosters.length) {
-        void prefetchImages(pendingPosters, Date.now() + 12000, 6).then(paint);
+        void prefetchImages(pendingPosters, Infinity, 6).then(paint);
       }
     } catch {
       // Keep the previous home rows when the upstream site fails.
