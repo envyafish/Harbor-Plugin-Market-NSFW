@@ -427,7 +427,7 @@ function MAKE_ADAPTER({ id, json, request, absolute, webUrl, clean, endpoint, ur
     { id: "lan", label: "仅内网" },
     { id: "domain", label: "仅域名" },
   ];
-  const settings = { lan: "", domain: "", route: "auto" };
+  const settings = { lan: "", domain: "", route: "auto", homeRows: "0", watch: "off" };
   const state = { filter: "home", query: "", page: 1, group: "g0", ticket: 0 };
   const entries = new Map();
   const aliases = new Map();
@@ -599,7 +599,7 @@ function MAKE_ADAPTER({ id, json, request, absolute, webUrl, clean, endpoint, ur
   }
 
   function persist() {
-    const value = { ...settings, aliases: [...aliases] };
+    const value = { ...settings, counts, notices, aliases: [...aliases] };
     while (JSON.stringify(value).length > 31000 && value.aliases.length) value.aliases.shift();
     storageWrite = storageWrite.catch(() => {}).then(() => harbor.call("storageSet", { value }));
     return storageWrite;
@@ -700,7 +700,7 @@ function MAKE_ADAPTER({ id, json, request, absolute, webUrl, clean, endpoint, ur
       } catch {}
     }
     if (!backend && source.protocol === "https:" && !["huangdou","ptt","missav","missav-official","51chigua","hlbdy"].includes(id)) {
-      coverCache.set(url, url.length <= 500 ? url : placeholder);
+      if (url.length <= 500) coverCache.set(url, url);
     }
     if (coverCache.size > Math.max(80, activeRows.size + 24)) coverCache.delete(coverCache.keys().next().value);
   }
@@ -759,6 +759,8 @@ function MAKE_ADAPTER({ id, json, request, absolute, webUrl, clean, endpoint, ur
         { id: "lan", label: "内网地址", type: "origin", value: settings.lan },
         { id: "domain", label: "域名地址", type: "origin", value: settings.domain },
         { id: "route", label: "连接方式", type: "select", options: ROUTES, value: settings.route },
+        { id: "homeRows", label: "首页推荐", type: "select", options: ["0","1","3","6"].map(id => ({ id, label: id === "0" ? "关闭" : "最多 " + id + " 行" })), value: settings.homeRows },
+        { id: "watch", label: "收藏追更", type: "select", options: [{id:"off",label:"关闭"},{id:"on",label:"检查最近收藏的 8 部剧"}], value: settings.watch },
         { id: "jump", label: "跳至页码", type: "text", value: "", placeholder: "例如 501", description: "直接输入来源页码。已知总页数时，也可在列表下方跳转。" },
       ],
     });
@@ -835,10 +837,11 @@ function MAKE_ADAPTER({ id, json, request, absolute, webUrl, clean, endpoint, ur
 
   async function enrich(rows, base, changed, active = () => true) {
     const pending = rows.filter((row) => row.posterUrl);
+    if (["chiguawang","mrds","qishe"].includes(id)) pending.unshift(...rows.filter(row=>!row.posterUrl).slice(0,8));
     await Promise.all(Array.from({ length: Math.min(4, pending.length) }, async () => {
       while (pending.length && active()) {
         const row = pending.shift();
-        if (id === "xanimu" && webUrl(row.posterUrl)?.hostname === "img.icons8.com") {
+        if (!row.posterUrl || (id === "xanimu" && webUrl(row.posterUrl)?.hostname === "img.icons8.com")) {
           try {
             const full = await detail(base, String(row.id), 4500);
             if (full.posterUrl && active()) {
@@ -918,6 +921,10 @@ function MAKE_ADAPTER({ id, json, request, absolute, webUrl, clean, endpoint, ur
     await initialized;
     const raw = originalId(key);
     const { base, result } = await withOrigin((address, timeout) => detail(address, raw, timeout));
+    if (notices[key]) { delete notices[key]; harbor.setAlerts?.(Object.values(notices)); void persist(); }
+    const wide = result.backdropUrl || result.backdrop || entries.get(key)?.backdrop;
+    if (typeof wide === "string" && wide && wide !== result.posterUrl) await fillPoster(wide,base,1600);
+    const background = typeof wide === "string" && wide ? poster(wide, base) : null;
     const input = result.posterUrl || entries.get(key)?.posterUrl;
     if (input && poster(input, base) === placeholder) {
       await Promise.race([fillPoster(input, base, 1800), new Promise((resolve) => setTimeout(resolve, 1500))]);
@@ -927,6 +934,7 @@ function MAKE_ADAPTER({ id, json, request, absolute, webUrl, clean, endpoint, ur
       title: clean(result.title, 120),
       overview: clean(result.description, 2000),
       poster: poster(input, base),
+      backdrop: background && background !== placeholder ? background : undefined,
       url: originalPage(raw),
       playable: queue.length > 0 || !!result.playback,
       episodes: queue.length > 1 ? "共" + queue.length + "集" : "",
@@ -937,7 +945,7 @@ function MAKE_ADAPTER({ id, json, request, absolute, webUrl, clean, endpoint, ur
     };
   });
 
-  harbor.handle("getPlayInfo", async ({ id: key }) => {
+  async function resolveMedia({ id: key }) {
     await initialized;
     const match = /^(.*)_e(\d+-\d+)$/.exec(key);
     const raw = originalId(match ? match[1] : key);
@@ -945,16 +953,49 @@ function MAKE_ADAPTER({ id, json, request, absolute, webUrl, clean, endpoint, ur
       const data = await detail(address, raw, timeout);
       const queue = episodes(data);
       const episode = match ? queue.find((row) => row.selector === match[2]) : queue[0];
-      return adapter.play ? adapter.play(address, raw, data, episode, timeout) : {
+      if (match && !episode) throw new Error("分集已变化，请重新打开详情");
+      const media = adapter.play ? await adapter.play(address, raw, data, episode, timeout) : {
         url: episode?.mediaUrl || episode?.streamUrl || episode?.videoUrl || data.playback?.url,
         headers: episode?.customHeaders || episode?.headers || data.playback?.headers,
         live: CONFIG.live || episode?.live || data.playback?.live,
       };
+      const track = episode || data.playback || {};
+      return { ...media, subtitles: media?.subtitles || track.subtitles || data.playback?.subtitles || data.subtitles,
+        intro: media?.intro || track.intro || data.intro, credits: media?.credits || track.credits || data.playback?.credits };
     });
     const url = playbackUrl(result?.url, base);
     if (!url) throw new Error("来源未提供播放地址");
     if (url.length > 65536) throw new Error("播放链接超出 Harbor 的 65536 字符上限");
-    return { url, headers: playbackHeaders(result.headers), live: result.live === true };
+    const info = { url, headers: playbackHeaders(result.headers), live: result.live === true || !!CONFIG.live };
+    if (!info.live) {
+      const seen = new Set();
+      const subs = [];
+      for (const s of list(result.subtitles)) {
+        const raw = typeof s === "string" ? s : s?.url || s?.subtitleUrl;
+        if (typeof raw !== "string" || !raw.trim()) continue;
+        const u = localUrl(raw, base);
+        if (!u || u.length > 65536 || seen.has(u)) continue;
+        seen.add(u);
+        const language = s.language || s.lang;
+        const sub = {url:u,label:clean(s.label || s.title || language || "字幕",24)};
+        if (/^[a-z]{2,3}(-[a-z]{2})?$/i.test(language || "")) sub.language = language;
+        subs.push(sub);
+        if (subs.length === 6) break;
+      }
+      if (subs.length) info.subtitles = subs;
+      const time = t => Number.isFinite(t) && t >= 0 && t <= 86400;
+      const a = result.intro, c = result.credits;
+      if (time(a?.start) && time(a?.end) && a.end > a.start) info.intro = { start:a.start, end:a.end };
+      if (time(c?.start)) info.credits = { start:c.start };
+    }
+    return info;
+  }
+  harbor.handle("getPlayInfo", resolveMedia);
+  if (!CONFIG.live) harbor.handle("getDownloadInfo", async args => {
+    const {url,headers,live} = await resolveMedia(args);
+    if (live || !/\.(mp4|mkv|mov|m4v|webm|avi)$/i.test(new URL(url).pathname))
+      throw new Error("此来源未提供可确认的视频文件直链，直播和分段流不支持下载");
+    return {url,headers};
   });
 
   harbor.handle("search", async ({ query }) => {
@@ -1000,11 +1041,14 @@ function MAKE_ADAPTER({ id, json, request, absolute, webUrl, clean, endpoint, ur
     settings.route = next;
     pageCache.clear(); detailCache.clear();
     void persist();
+    refreshExtras(true);
     void load();
   });
   harbor.on("settings", async ({ values }) => {
     await initialized;
     const previous = origins().join("\n");
+    if (["0","1","3","6"].includes(values.homeRows)) settings.homeRows = values.homeRows;
+    if (["off","on"].includes(values.watch)) settings.watch = values.watch;
     settings.lan = origin(values.lan);
     settings.domain = origin(values.domain);
     if (ROUTES.some((route) => route.id === values.route)) settings.route = values.route;
@@ -1013,6 +1057,7 @@ function MAKE_ADAPTER({ id, json, request, absolute, webUrl, clean, endpoint, ur
       pageCache.clear(); detailCache.clear();
     }
     await persist();
+    refreshExtras(true);
     fieldValues();
     go(positive(values.jump) || state.page);
   });
@@ -1030,6 +1075,72 @@ function MAKE_ADAPTER({ id, json, request, absolute, webUrl, clean, endpoint, ur
       }
     });
   }
+  let generation = 0;
+  let counts = {};
+  let notices = {};
+  function refreshExtras(reset = false) {
+    const token = ++generation;
+    const current = () => generation === token;
+    if (reset) {
+      harbor.setHome?.([]);
+      harbor.setAlerts?.([]);
+      harbor.setCalendar?.([]);
+    }
+    if (!origins().length) return;
+    async function home() {
+      if (!harbor.setHome || !Number(settings.homeRows)) return;
+      const rows = [], used = new Set();
+      for (const f of filters.slice(0, Number(settings.homeRows))) {
+        if (!current()) return;
+        try {
+          const {base,result} = await withOrigin((b,t) => sourcePage(b,f.category,"",1,t));
+          if (!current()) return;
+          const sample = result.items.filter(r => !used.has(String(r.id))).slice(0,16);
+          if (!sample.length) continue;
+          sample.forEach(r => used.add(String(r.id)));
+          remember(sample,base);
+          const row = { title:clean(title+" · "+f.label,24),items:sample.map(r=>card(r,base)) };
+          rows.push(row);
+          harbor.setHome(rows.slice());
+          await enrich(sample,base,()=>{},current);
+          if (!current()) return;
+          row.items = sample.map(r=>card(r,base));
+          harbor.setHome(rows.slice());
+        } catch {}
+      }
+    }
+    async function watch() {
+      if (!harbor.setAlerts || settings.watch !== "on") return;
+      const favs = list((await harbor.call("favorites"))?.items).slice(0,8);
+      const next = {}, pending = {}, calendar = [];
+      for (const f of favs) {
+        if (!current()) return;
+        const key = f.id;
+        if (counts[key]) next[key] = counts[key];
+        if (notices[key]) pending[key] = notices[key];
+        try {
+          const {result} = await withOrigin((b,t)=>detail(b,originalId(key),t));
+          const n = episodes(result).length;
+          if (!n) continue;
+          const title = clean(result.title || f.title,80);
+          if (counts[key] && n > counts[key]) pending[key] = {id:key,title,text:"现有 "+n+" 集，新增 "+(n-counts[key])+" 集"};
+          next[key] = Math.max(n,counts[key] || 0);
+          const when = result.nextEpisodeDate || result.nextUpdateAt;
+          if (typeof when === "string" && /^\d{4}-\d\d-\d\d/.test(when) && Date.parse(when.slice(0,10)+"T23:59:59") >= Date.now())
+            calendar.push({id:key,title,when:clean(when,40)});
+        } catch {}
+      }
+      if (!current()) return;
+      counts = next; notices = pending;
+      harbor.setAlerts(Object.values(notices));
+      harbor.setCalendar?.(calendar);
+      await persist();
+    }
+    void home().catch(()=>{});
+    void watch().catch(()=>{});
+  }
+  harbor.on("home", async () => { await initialized; refreshExtras(); });
+
   harbor.register({
     sidebar: { label: title, icon }, page: { title },
     settings: { title: "Happy Capy 地址与翻页" }, search: { title },
@@ -1039,6 +1150,9 @@ function MAKE_ADAPTER({ id, json, request, absolute, webUrl, clean, endpoint, ur
     try {
       const saved = await harbor.call("storageGet");
       if (saved) {
+        if (["0","1","3","6"].includes(saved.homeRows)) settings.homeRows = saved.homeRows;
+        counts = saved.counts || {}; notices = saved.notices || {};
+        if (saved.watch === "on") settings.watch = "on";
         settings.lan = origin(saved.lan);
         settings.domain = origin(saved.domain);
         if (ROUTES.some((route) => route.id === saved.route)) settings.route = saved.route;
@@ -1046,5 +1160,6 @@ function MAKE_ADAPTER({ id, json, request, absolute, webUrl, clean, endpoint, ur
       }
     } catch {}
     fieldValues();
+    refreshExtras();
   })();
 })();

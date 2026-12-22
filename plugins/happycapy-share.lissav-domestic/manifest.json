@@ -1,7 +1,7 @@
 {
   "id": "happycapy-share.lissav-domestic",
   "name": "LissAV国产区 · Happy Capy",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "entry": "index.js",
   "description": "连接 Happy Capy 的「LissAV国产区」。内网优先，也可手动使用 HTTPS 反代。",
   "httpAllow": [
@@ -15,7 +15,8 @@
     "ui.settings",
     "http.get",
     "ui.cardMenu",
-    "links.open"
+    "links.open",
+    "download"
   ],
   "author": "shiningth"
 }
