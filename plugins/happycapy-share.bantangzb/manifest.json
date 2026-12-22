@@ -1,0 +1,17 @@
+{
+  "id": "happycapy-share.bantangzb",
+  "name": "半糖直播 · Happy Capy",
+  "version": "1.3.0",
+  "entry": "index.js",
+  "description": "连接 Happy Capy 的「半糖直播」。内网优先，也可手动使用 HTTPS 反代。",
+  "httpAllow": [
+    "capy.invalid"
+  ],
+  "permissions": [
+    "ui.sidebar",
+    "ui.page",
+    "ui.settings",
+    "http.get"
+  ],
+  "author": "shiningth"
+}
