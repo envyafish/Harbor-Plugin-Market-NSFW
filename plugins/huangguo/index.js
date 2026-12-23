@@ -3,20 +3,21 @@
  *
  * 列表、详情、分集和播放都走站点的公开 JSON 接口。封面在 CDN 上是 AES 加密的
  * 字节，Harbor 的图片代理看不了，所以用 httpGet 的 base64 取回来，本地解密、
- * 缩图后再以 data URL 交给 Harbor 显示。
+ * 缩图后再以 data URL 交给 Harbor 显示。PNG 封面优先走原站的 WebP 地址，体积更小。
  */
 
 const API = "https://huangguoai.com";
 const IMAGE_BASE = "https://pic.hfdqcn.cn";
+const WEBP_BASE = "https://new2.hfdqcn.cn";
 const PAGE_SIZE = 20;
 const RANDOM_PAGE_SIZE = 39;
 
 /** 站点主题脚本里的固定 AES-128-CBC 密钥，所有封面共用。 */
 const COVER_KEY = "f5d965df75336270";
 const COVER_IV = "97b60394abc2fbe1";
-const COVER_WIDTH = 480;
+const COVER_WIDTH = 360;
 const COVER_MAX_CHARS = 380000;
-const COVER_BATCH = 6;
+const COVER_WORKERS = 8;
 const COVER_CACHE_LIMIT = 240;
 
 // 原站的顶部导航作为分组，频道页自己的标签作为筛选。
@@ -358,6 +359,76 @@ function aesDecrypt(encrypted, key, iv) {
   return out.subarray(0, out.length - pad);
 }
 
+let coverKeyPromise = null;
+
+function getCoverKey() {
+  if (!coverKeyPromise) {
+    const subtle = globalThis.crypto && globalThis.crypto.subtle;
+    if (!subtle) {
+      coverKeyPromise = Promise.reject(new Error("当前环境不支持图片解密"));
+    } else {
+      coverKeyPromise = subtle.importKey(
+        "raw",
+        textBytes(COVER_KEY),
+        { name: "AES-CBC" },
+        false,
+        ["decrypt"],
+      ).catch((error) => {
+        coverKeyPromise = null;
+        throw error;
+      });
+    }
+  }
+  return coverKeyPromise;
+}
+
+async function decryptCoverBytes(encrypted) {
+  if (!encrypted || encrypted.length < 32) return null;
+  const subtle = globalThis.crypto && globalThis.crypto.subtle;
+  if (subtle && encrypted.length % 16 === 0) {
+    try {
+      const key = await getCoverKey();
+      const plain = await subtle.decrypt(
+        { name: "AES-CBC", iv: textBytes(COVER_IV) },
+        key,
+        encrypted,
+      );
+      return new Uint8Array(plain);
+    } catch {
+      // Web Crypto 不可用或密文异常时，退回脚本里的 AES 实现。
+    }
+  }
+  return aesDecrypt(encrypted, COVER_KEY, COVER_IV);
+}
+
+function webpCoverUrl(url) {
+  try {
+    const parsed = new URL(url);
+    if (!/\.png$/i.test(parsed.pathname)) return "";
+    if (parsed.pathname.indexOf("/static/") === 0) return "";
+    return WEBP_BASE + parsed.pathname + ".webp";
+  } catch {
+    return "";
+  }
+}
+
+function coverCandidates(url) {
+  const candidates = [];
+  const webp = webpCoverUrl(url);
+  if (webp) candidates.push(webp);
+  candidates.push(url);
+  try {
+    const parsed = new URL(url);
+    if (parsed.hostname === "pic.hfdqcn.cn") {
+      const fallback = WEBP_BASE + parsed.pathname;
+      if (candidates.indexOf(fallback) < 0) candidates.push(fallback);
+    }
+  } catch {
+    // 地址解析失败时只保留已经收集到的候选。
+  }
+  return candidates;
+}
+
 function loadImage(blob) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(blob);
@@ -388,22 +459,32 @@ async function shrinkImage(bytes) {
   const context = canvas.getContext("2d");
   if (!context) return "";
   context.drawImage(image, 0, 0, targetWidth, targetHeight);
-  const data = canvas.toDataURL("image/jpeg", 0.72);
+  const data = canvas.toDataURL("image/jpeg", 0.66);
   return data.length <= COVER_MAX_CHARS ? data : "";
+}
+
+async function fetchCoverBytes(url) {
+  const base64 = await harbor.call("httpGet", { url, responseType: "base64" });
+  const bytes = base64ToBytes(base64);
+  if (!bytes || bytes.length < 32) return null;
+  if (imageType(bytes)) return bytes;
+  return decryptCoverBytes(bytes);
 }
 
 async function decodeCover(url) {
   if (!/^https?:\/\//.test(url)) return "";
-  try {
-    const base64 = await harbor.call("httpGet", { url, responseType: "base64" });
-    const bytes = base64ToBytes(base64);
-    if (!bytes || bytes.length < 32) return "";
-    if (imageType(bytes)) return await shrinkImage(bytes);
-    const plain = aesDecrypt(bytes, COVER_KEY, COVER_IV);
-    return plain ? await shrinkImage(plain) : "";
-  } catch {
-    return "";
+  const candidates = coverCandidates(url);
+  for (const candidate of candidates) {
+    try {
+      const bytes = await fetchCoverBytes(candidate);
+      if (!bytes) continue;
+      const data = await shrinkImage(bytes);
+      if (data) return data;
+    } catch {
+      // WebP 失败时继续试原图。
+    }
   }
+  return "";
 }
 
 function requestCover(url) {
@@ -581,16 +662,34 @@ async function loadSearch(gen) {
 
 async function fillCovers(gen) {
   const waiting = rows.filter((row) => row.cover && !row.coverData);
-  for (let index = 0; index < waiting.length; index += COVER_BATCH) {
-    if (gen !== requestGen) return;
-    const batch = waiting.slice(index, index + COVER_BATCH);
-    const covers = await Promise.all(batch.map((row) => requestCover(row.cover)));
-    if (gen !== requestGen) return;
-    batch.forEach((row, position) => {
-      row.coverData = covers[position];
-    });
-    publish();
+  let cursor = 0;
+  let timer = 0;
+  const flush = () => {
+    timer = 0;
+    if (gen === requestGen) publish();
+  };
+  const schedule = () => {
+    if (timer || gen !== requestGen) return;
+    timer = setTimeout(flush, 50);
+  };
+  const worker = async () => {
+    while (cursor < waiting.length) {
+      if (gen !== requestGen) return;
+      const row = waiting[cursor];
+      cursor += 1;
+      row.coverData = await requestCover(row.cover);
+      schedule();
+    }
+  };
+  const workers = [];
+  const count = Math.min(COVER_WORKERS, waiting.length);
+  for (let i = 0; i < count; i += 1) workers.push(worker());
+  await Promise.all(workers);
+  if (timer) {
+    clearTimeout(timer);
+    timer = 0;
   }
+  if (gen === requestGen) publish();
 }
 
 async function load() {
@@ -731,7 +830,10 @@ async function fillSearchCovers(cards, budgetMs) {
       card.coverData = await requestCover(card.cover);
     }
   };
-  await Promise.all([worker(), worker(), worker(), worker()]);
+  const workers = [];
+  const count = Math.min(COVER_WORKERS, waiting.length);
+  for (let i = 0; i < count; i += 1) workers.push(worker());
+  await Promise.all(workers);
 }
 
 harbor.handle("search", async ({ query: keyword }) => {
