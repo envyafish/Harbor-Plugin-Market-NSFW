@@ -1,10 +1,10 @@
 {
   "id": "huangguo",
   "name": "黄果短剧",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "entry": "index.js",
   "author": "envyafish",
-  "description": "把黄果短剧的原创、短剧、漫剧和榜单排成卡片，支持搜索、分集和站内 HLS 播放。",
+  "description": "把黄果短剧的原创、短剧、漫剧和榜单排成卡片，支持搜索、分集、站内 HLS 播放和下载。",
   "httpAllow": ["huangguoai.com", "hfdqcn.cn", "new2.hfdqcn.cn", "tjyyjk.cn", "bustvg.cn"],
   "permissions": [
     "links.open",
@@ -13,6 +13,7 @@
     "ui.sidebar",
     "ui.page",
     "ui.detail",
-    "ui.cardMenu"
+    "ui.cardMenu",
+    "download"
   ]
 }

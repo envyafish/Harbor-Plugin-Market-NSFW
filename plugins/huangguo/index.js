@@ -1,7 +1,7 @@
 /**
  * 黄果短剧 for Harbor.
  *
- * 列表、详情、分集和播放都走站点的公开 JSON 接口。封面在 CDN 上是 AES 加密的
+ * 列表、详情、分集、播放和下载都走站点的公开 JSON 接口。封面在 CDN 上是 AES 加密的
  * 字节，Harbor 的图片代理看不了，所以用 httpGet 的 base64 取回来，本地解密、
  * 缩图后再以 data URL 交给 Harbor 显示。PNG 封面优先走原站的 WebP 地址，体积更小。
  */
@@ -804,10 +804,10 @@ harbor.handle("getDetail", async ({ id }) => {
   }
 });
 
-harbor.handle("getPlayInfo", async ({ id }) => {
+async function streamUrl(id, missing) {
   const raw = textOf(id, 24);
   const match = raw.match(/^(\d{1,12})(?:-(\d{1,4}))?$/);
-  if (!match) throw new Error("没有播放地址");
+  if (!match) throw new Error(missing);
   const videoId = match[1];
   const episode = match[2] ? Number(match[2]) : 1;
   const episodePath = "/api/videos/" + videoId + "/episodes/" + episode + "/playback";
@@ -815,18 +815,26 @@ harbor.handle("getPlayInfo", async ({ id }) => {
   try {
     data = await postJson(episodePath, {});
   } catch (error) {
-    if (match[2]) throw new Error(textOf(error && error.message, 120) || "没有播放地址");
+    if (match[2]) throw new Error(textOf(error && error.message, 120) || missing);
     // 没有分集的单条视频走 /api/videos/:id/playback
     try {
       data = await postJson("/api/videos/" + videoId + "/playback", {});
     } catch {
-      throw new Error(textOf(error && error.message, 120) || "没有播放地址");
+      throw new Error(textOf(error && error.message, 120) || missing);
     }
   }
   const streams = data && data.streams && typeof data.streams === "object" ? data.streams : {};
   const url = textOf(streams.main, 65536) || textOf(streams.hevc, 65536);
-  if (!url) throw new Error("没有播放地址");
-  return { url };
+  if (!url) throw new Error(missing);
+  return url;
+}
+
+harbor.handle("getPlayInfo", async ({ id }) => {
+  return { url: await streamUrl(id, "没有播放地址") };
+});
+
+harbor.handle("getDownloadInfo", async ({ id }) => {
+  return { url: await streamUrl(id, "没有下载地址") };
 });
 
 /* ── Harbor 全局搜索 ────────────────────────────────────── */
