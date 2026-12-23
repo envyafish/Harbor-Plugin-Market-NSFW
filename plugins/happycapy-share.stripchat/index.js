@@ -474,19 +474,30 @@ function MAKE_ADAPTER({ id, json, request, absolute, webUrl, clean, endpoint, ur
   }
 
   async function request(url, options = {}) {
+    const target = webUrl(url);
+    const api = target && (target.origin === shared.lan || target.origin === shared.domain)
+      && target.pathname.startsWith("/api/v1/");
+    const token = api ? shared.token : "";
     const response = await harbor.call("httpGet", {
       url,
-      headers: options.headers,
+      headers: token ? { ...options.headers, "X-Token": token } : options.headers,
       responseType: options.binary ? "base64" : "text",
       includeHeaders: true,
       timeoutMs: options.timeout || 10000,
     });
     if (response.status < 200 || response.status >= 300) {
+      if ((response.status === 401 || response.status === 403) && target &&
+          origins().includes(target.origin) && target.pathname.startsWith("/api/v1/")) {
+        const denied = new Error("Happy Capy 拒绝访问（HTTP " + response.status + "），请检查公共参数中的服务地址、happycapyToken 和访问权限");
+        denied.status = response.status;
+        throw denied;
+      }
       let detail = "";
       if (!options.binary) {
         try {
           const body = JSON.parse(response.body);
-          detail = clean(body.detail || body.error, 120);
+          const message = String(body.detail || body.error || "");
+          detail = clean(token ? message.split(token).join("***") : message, 120);
         } catch {}
       }
       const error = new Error(detail || "HTTP " + response.status);
@@ -505,17 +516,44 @@ function MAKE_ADAPTER({ id, json, request, absolute, webUrl, clean, endpoint, ur
     }
   }
 
+  // Keep shared credentials out of plugin storage and private fallback addresses.
+  let shared = { lan: "", domain: "", token: "" };
+  let reading;
+  function endpoints() {
+    return shared.lan || shared.domain ? shared : settings;
+  }
+  function readShared() {
+    if (reading) return reading;
+    reading = Promise.resolve().then(async () => {
+      let values;
+      try { values = await harbor.call("sharedGet"); }
+      catch { values = {}; } // Older hosts only support plugin settings.
+      const lan = origin(values?.happycapyLan);
+      const domain = origin(values?.happycapyDomain);
+      const raw = typeof values?.happycapyToken === "string" ? values.happycapyToken.trim() : "";
+      const token = (lan || domain) && /^[\x21-\x7e]{1,200}$/.test(raw) ? raw : "";
+      if (shared.lan !== lan || shared.domain !== domain || shared.token !== token) {
+        shared = { lan, domain, token };
+        pageCache.clear(); detailCache.clear(); coverCache.clear(); entries.clear();
+        connectedOrigin = "";
+      }
+    }).finally(() => { reading = undefined; });
+    return reading;
+  }
+
   function origins() {
-    if (settings.route === "lan") return settings.lan ? [settings.lan] : [];
-    if (settings.route === "domain") return [settings.domain].filter(Boolean);
-    return [...new Set([settings.lan, settings.domain].filter(Boolean))];
+    const current = endpoints();
+    if (settings.route === "lan") return current.lan ? [current.lan] : [];
+    if (settings.route === "domain") return [current.domain].filter(Boolean);
+    return [...new Set([current.lan, current.domain].filter(Boolean))];
   }
 
   async function withOrigin(operation) {
+    await readShared();
     const selected = origins();
     if (!selected.length) {
       const field = settings.route === "lan" ? "内网地址" : settings.route === "domain" ? "域名地址" : "内网或域名地址";
-      throw new Error("请在插件设置中填写并保存" + field);
+      throw new Error("请在公共参数或插件设置中填写并保存" + field);
     }
     let lastError;
     for (const [index, base] of selected.entries()) {
@@ -533,7 +571,7 @@ function MAKE_ADAPTER({ id, json, request, absolute, webUrl, clean, endpoint, ur
   function localUrl(input, base) {
     const url = webUrl(input, base);
     if (!url) return "";
-    const knownOrigin = [settings.lan, settings.domain].includes(url.origin);
+    const knownOrigin = [endpoints().lan, endpoints().domain].includes(url.origin);
     if (knownOrigin || /^\/api\/v1\/(?:providers\/[^/]+\/cover|image-proxy|missav\/cover|huangguo\/cover|playback\/|stream\/|subtitles\/)/.test(url.pathname)) {
       return base + url.pathname + url.search;
     }
@@ -753,8 +791,8 @@ function MAKE_ADAPTER({ id, json, request, absolute, webUrl, clean, endpoint, ur
 
   function fieldValues() {
     harbor.setSettings({
-      description: "请填写自己的 Happy Capy 内网地址和反代地址后保存。只配置一个入口也可以使用，两个都配置时默认优先使用内网。",
-      notice: connectedOrigin ? "最近一次后端入口 " + connectedOrigin : "域名和内网地址可在列表顶部切换。",
+      description: "在「公共参数」添加地址 happycapyLan 或 happycapyDomain，按需添加密钥 happycapyToken（客户端 TOKEN）。任一公共地址生效时忽略下方独立地址。",
+      notice: endpoints() === shared ? "正在使用公共地址" + (shared.token ? "，已配置 Token" : "，未使用 Token") : connectedOrigin ? "最近一次后端入口 " + connectedOrigin : "域名和内网地址可在列表顶部切换。",
       fields: [
         { id: "lan", label: "内网地址", type: "origin", value: settings.lan },
         { id: "domain", label: "域名地址", type: "origin", value: settings.domain },
@@ -1009,7 +1047,7 @@ function MAKE_ADAPTER({ id, json, request, absolute, webUrl, clean, endpoint, ur
 
   harbor.on("show", async ({ slot }) => {
     await initialized;
-    if (slot === "settings") fieldValues();
+    if (slot === "settings") { await readShared(); fieldValues(); }
     if (slot === "page") {
       shown = true;
       void load();
@@ -1046,6 +1084,7 @@ function MAKE_ADAPTER({ id, json, request, absolute, webUrl, clean, endpoint, ur
   });
   harbor.on("settings", async ({ values }) => {
     await initialized;
+    await readShared();
     const previous = origins().join("\n");
     if (["0","1","3","6"].includes(values.homeRows)) settings.homeRows = values.homeRows;
     if (["off","on"].includes(values.watch)) settings.watch = values.watch;
@@ -1139,7 +1178,7 @@ function MAKE_ADAPTER({ id, json, request, absolute, webUrl, clean, endpoint, ur
     void home().catch(()=>{});
     void watch().catch(()=>{});
   }
-  harbor.on("home", async () => { await initialized; refreshExtras(); });
+  harbor.on("home", async () => { await initialized; await readShared(); refreshExtras(); });
 
   harbor.register({
     sidebar: { label: title, icon }, page: { title },
@@ -1159,6 +1198,7 @@ function MAKE_ADAPTER({ id, json, request, absolute, webUrl, clean, endpoint, ur
         for (const [key, raw] of list(saved.aliases)) aliases.set(key, raw);
       }
     } catch {}
+    await readShared();
     fieldValues();
     refreshExtras();
   })();
