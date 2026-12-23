@@ -123,7 +123,18 @@ function coverOf(item) {
   if (url.startsWith("//")) url = "https:" + url;
   else if (url.startsWith("/")) url = IMAGE_BASE + url;
   if (url.startsWith("http://")) url = "https://" + url.slice(7);
-  return url.startsWith("https://") ? url.slice(0, 2000) : "";
+  return url.startsWith("https://") ? canonicalCoverUrl(url.slice(0, 2000)) : "";
+}
+
+function canonicalCoverUrl(url) {
+  try {
+    const parsed = new URL(url);
+    parsed.search = "";
+    parsed.hash = "";
+    return parsed.toString();
+  } catch {
+    return String(url == null ? "" : url).split("#")[0].split("?")[0];
+  }
 }
 
 function ratingOf(item) {
@@ -488,15 +499,16 @@ async function decodeCover(url) {
 }
 
 function requestCover(url) {
-  if (!url) return Promise.resolve("");
-  const cached = coverCache.get(url);
+  const key = canonicalCoverUrl(url);
+  if (!key) return Promise.resolve("");
+  const cached = coverCache.get(key);
   if (cached !== undefined) return Promise.resolve(cached);
-  const pending = coverPending.get(url);
+  const pending = coverPending.get(key);
   if (pending) return pending;
-  const job = decodeCover(url).then(
+  const job = decodeCover(key).then(
     (data) => {
-      coverCache.set(url, data);
-      coverPending.delete(url);
+      coverCache.set(key, data);
+      coverPending.delete(key);
       if (coverCache.size > COVER_CACHE_LIMIT) {
         const oldest = coverCache.keys().next().value;
         if (oldest !== undefined) coverCache.delete(oldest);
@@ -504,12 +516,12 @@ function requestCover(url) {
       return data;
     },
     () => {
-      coverCache.set(url, "");
-      coverPending.delete(url);
+      coverCache.set(key, "");
+      coverPending.delete(key);
       return "";
     },
   );
-  coverPending.set(url, job);
+  coverPending.set(key, job);
   return job;
 }
 
