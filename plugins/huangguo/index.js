@@ -1,18 +1,26 @@
 /**
  * 黄果短剧 for Harbor.
  *
- * 列表、详情、分集、播放和下载都走站点的公开 JSON 接口。封面在 CDN 上是 AES 加密的
- * 字节，Harbor 的图片代理看不了，所以用 httpGet 的 base64 取回来，本地解密、
- * 缩图后再以 data URL 交给 Harbor 显示。PNG 封面优先走原站的 WebP 地址，体积更小。
+ * 列表、详情、分集、播放和下载都走站点的公开 JSON 接口。封面在 CDN 上是 AES-128-CBC
+ * 加密的字节，Harbor 的图片代理看不了，所以用 httpGet 的 base64 取回来，本地解密、
+ * 缩图后再以 data URL 交给 Harbor 显示。PNG/JPEG 封面优先走原站的 WebP 地址，体积更小。
  */
 
 const API = "https://huangguoai.com";
-const IMAGE_BASE = "https://pic.hfdqcn.cn";
-const WEBP_BASE = "https://new2.hfdqcn.cn";
+const IMAGE_BASE = "https://pic.bnghgs.cn";
+const WEBP_BASE = "https://new2.bnghgs.cn";
+/** 原站 cdn.webp.hosts：这些域名下的封面可生成 WebP 候选地址。 */
+const IMAGE_HOSTS = new Set([
+  "pic.bnghgs.cn",
+  "new.bnghgs.cn",
+  "image.bnghgs.cn",
+  "pic.aluxvl.cn",
+  "huangguoai.com",
+]);
 const PAGE_SIZE = 20;
 const RANDOM_PAGE_SIZE = 39;
 
-/** 站点主题脚本里的固定 AES-128-CBC 密钥，所有封面共用。 */
+/** 与站点 crypto-image-protocol.js 一致的 AES-128-CBC 密钥与 IV（PKCS#7 填充），所有封面共用。 */
 const COVER_KEY = "f5d965df75336270";
 const COVER_IV = "97b60394abc2fbe1";
 const COVER_WIDTH = 360;
@@ -126,7 +134,18 @@ function coverOf(item) {
   return url.startsWith("https://") ? canonicalCoverUrl(url.slice(0, 2000)) : "";
 }
 
+// 原站详情与随机页返回的封面带 auth_key 签名，必须保留 query；签名过期时再回退无签名地址。
 function canonicalCoverUrl(url) {
+  try {
+    const parsed = new URL(url);
+    parsed.hash = "";
+    return parsed.toString();
+  } catch {
+    return String(url == null ? "" : url).split("#")[0];
+  }
+}
+
+function unsignedCoverUrl(url) {
   try {
     const parsed = new URL(url);
     parsed.search = "";
@@ -415,8 +434,10 @@ async function decryptCoverBytes(encrypted) {
 function webpCoverUrl(url) {
   try {
     const parsed = new URL(url);
-    if (!/\.png$/i.test(parsed.pathname)) return "";
+    if (!/\.(jpe?g|png|bmp)$/i.test(parsed.pathname)) return "";
     if (parsed.pathname.indexOf("/static/") === 0) return "";
+    if (parsed.origin === API && parsed.pathname.indexOf("/upload/") === 0) return "";
+    if (!IMAGE_HOSTS.has(parsed.hostname.toLowerCase())) return "";
     return WEBP_BASE + parsed.pathname + ".webp";
   } catch {
     return "";
@@ -430,9 +451,13 @@ function coverCandidates(url) {
   candidates.push(url);
   try {
     const parsed = new URL(url);
-    if (parsed.hostname === "pic.hfdqcn.cn") {
+    if (IMAGE_HOSTS.has(parsed.hostname.toLowerCase())) {
       const fallback = WEBP_BASE + parsed.pathname;
       if (candidates.indexOf(fallback) < 0) candidates.push(fallback);
+    }
+    if (parsed.search) {
+      const unsigned = unsignedCoverUrl(url);
+      if (candidates.indexOf(unsigned) < 0) candidates.push(unsigned);
     }
   } catch {
     // 地址解析失败时只保留已经收集到的候选。
