@@ -1,7 +1,7 @@
 {
   "id": "chigua",
   "name": "51吃瓜",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "entry": "index.js",
   "author": "envyafish",
   "description": "浏览 51吃瓜网的最新内容、分类和视频；支持搜索、翻页、详情和图片显示，以及主站、永久地址和官方入口切换。内容来自第三方站点，仅限成年人浏览。",
@@ -15,5 +15,9 @@
     "cg51.com",
     "chigua.com",
     "ksfwni.cn"
+  ],
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
   ]
 }
