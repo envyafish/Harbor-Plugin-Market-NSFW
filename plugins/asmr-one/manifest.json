@@ -1,0 +1,39 @@
+{
+  "id": "asmr-one",
+  "name": "asmr.one",
+  "version": "1.0.0",
+  "entry": "index.js",
+  "author": "envyafish",
+  "description": "浏览、搜索和播放 asmr.one 的音声作品，支持封面和同步字幕。登录可选，登录后可查看账号标记、收听进度、推荐和播放列表。需要 Harbor 1.7.15。仅限成年人使用。",
+  "httpAllow": [
+    "api.asmr.one",
+    "api.asmr-200.com",
+    "api.asmr-100.com",
+    "api.asmr-300.com",
+    "raw.kiko-play-niptan.one",
+    "fast.kiko-play-niptan.one",
+    "large.kiko-play-niptan.one"
+  ],
+  "permissions": [
+    "http.get",
+    "http.post",
+    "http.put",
+    "http.delete",
+    "ui.sidebar",
+    "ui.page",
+    "ui.settings",
+    "ui.cardMenu"
+  ],
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
