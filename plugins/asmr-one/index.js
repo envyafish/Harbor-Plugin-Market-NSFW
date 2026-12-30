@@ -381,9 +381,7 @@ function circleName(w) {
 }
 function cover(w, thumbnail) {
   if (!w) return "";
-  const candidates = thumbnail
-    ? [w.samCoverUrl, w.thumbnailCoverUrl, w.mainCoverUrl]
-    : [w.mainCoverUrl, w.samCoverUrl, w.thumbnailCoverUrl];
+  const candidates = [w.mainCoverUrl, w.thumbnailCoverUrl, w.samCoverUrl];
   for (const c of candidates) {
     const url = safeUrl(c);
     if (url && url.length <= 2000) return url;

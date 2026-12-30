@@ -2,6 +2,14 @@
   "name": "Harbor NSFW 插件",
   "plugins": [
     {
+      "id": "asmr-one",
+      "name": "asmr.one",
+      "version": "1.0.1",
+      "author": "envyafish",
+      "description": "浏览、搜索和播放 asmr.one 的音声作品，支持封面和同步字幕。登录可选，登录后可查看账号标记、收听进度、推荐和播放列表。需要 Harbor 1.7.15。仅限成年人使用。",
+      "path": "plugins/asmr-one"
+    },
+    {
       "id": "chigua",
       "name": "51吃瓜",
       "version": "1.0.7",
@@ -704,14 +712,6 @@
       "author": "shiningth",
       "description": "连接 Happy Capy 的「66在线」。内网优先，也可手动使用 HTTPS 反代。",
       "path": "plugins/happycapy-share.zx66"
-    },
-    {
-      "id": "asmr-one",
-      "name": "asmr.one",
-      "version": "1.0.0",
-      "author": "envyafish",
-      "description": "浏览、搜索和播放 asmr.one 的音声作品，支持封面和同步字幕。登录可选，登录后可查看账号标记、收听进度、推荐和播放列表。需要 Harbor 1.7.15。仅限成年人使用。",
-      "path": "plugins/asmr-one"
     }
   ]
 }
