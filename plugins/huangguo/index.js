@@ -7,13 +7,13 @@
  */
 
 const API = "https://huangguoai.com";
-const IMAGE_BASE = "https://pic.bnghgs.cn";
-const WEBP_BASE = "https://new2.bnghgs.cn";
+const IMAGE_BASE = "https://pic.efzstic.cn";
+const WEBP_BASE = "https://new2.efzstic.cn";
 /** 原站 cdn.webp.hosts：这些域名下的封面可生成 WebP 候选地址。 */
 const IMAGE_HOSTS = new Set([
-  "pic.bnghgs.cn",
-  "new.bnghgs.cn",
-  "image.bnghgs.cn",
+  "pic.efzstic.cn",
+  "new.efzstic.cn",
+  "image.efzstic.cn",
   "pic.aluxvl.cn",
   "huangguoai.com",
 ]);

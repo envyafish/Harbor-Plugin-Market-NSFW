@@ -8,7 +8,7 @@
   const MIRROR_BASE = "https://chigua.com";
   const ENTRY_BASE = "https://cg51.com";
   const PAGE_HOSTS = ["51cg1.com", "chigua.com"];
-  const MEDIA_HOSTS = ["ksfwni.cn"];
+  const MEDIA_HOSTS = ["ksfwni.cn", "hiqmu9.top", "weilaiyunfu.xyz"];
   const IMAGE_KEY = "f5d965df75336270";
   const IMAGE_IV = "97b60394abc2fbe1";
   const IMAGE_RAW_LIMIT = 299900;

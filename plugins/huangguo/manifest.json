@@ -1,12 +1,17 @@
 {
   "id": "huangguo",
   "name": "黄果短剧",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "entry": "index.js",
   "author": "envyafish",
   "description": "把黄果短剧的原创、短剧、漫剧和榜单排成卡片，支持搜索、分集、站内 HLS 播放和下载。",
   "httpAllow": [
     "huangguoai.com",
+    "efzstic.cn",
+    "pic.efzstic.cn",
+    "new2.efzstic.cn",
+    "new.efzstic.cn",
+    "image.efzstic.cn",
     "bnghgs.cn",
     "pic.bnghgs.cn",
     "new2.bnghgs.cn",
